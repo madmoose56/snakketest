@@ -27,7 +27,8 @@
   <li>Trykk Start og snakk.</li>
 </ol>
 
-<button id="beep">🔊 Testlyd (uten mikrofon)</button>
+<button id="beepFile">🔊 Testlyd A (avspiller)</button>
+<button id="beep">🔊 Testlyd B (lydmotor)</button>
 <button id="toggle">🎤 Start</button>
 <label>Nivå fra mikrofonen <meter id="level" min="0" max="1" value="0"></meter></label>
 <label>Forsterkning <input id="gain" type="range" min="0" max="2" step="0.05" value="0.6"></label>
@@ -41,7 +42,7 @@
   <label><input type="checkbox" id="element"> Alternativ lydvei</label>
 </details>
 <p id="info"></p>
-<p id="status">Versjon 2</p>
+<p id="status">Versjon 3</p>
 
 <script type="module">
 import { makeChirp, findDelay } from './delay.js';
@@ -51,13 +52,42 @@ let run = null; // { stream, ctx, source, gain, probe, player, frame }
 
 // Feilsøking: viser hvor langt vi kom og hva lydmotoren gjør.
 function status(...parts) {
-  $('status').textContent = ['Versjon 2', ...parts, `lydøkt: ${navigator.audioSession?.type ?? 'finnes ikke'}`].join(' · ');
+  $('status').textContent = ['Versjon 3', ...parts, `lydøkt: ${navigator.audioSession?.type ?? 'finnes ikke'}`].join(' · ');
 }
+
+// 1,5 sekunder tone som WAV-fil, spilt av en vanlig lydavspiller.
+function toneFile(rate = 44100, seconds = 1.5) {
+  const n = Math.round(rate * seconds);
+  const view = new DataView(new ArrayBuffer(44 + n * 2));
+  const text = (at, value) => [...value].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF'); view.setUint32(4, 36 + n * 2, true); text(8, 'WAVEfmt ');
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  text(36, 'data'); view.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) {
+    view.setInt16(44 + i * 2, Math.sin((2 * Math.PI * 660 * i) / rate) * 8000, true);
+  }
+  return new Blob([view], { type: 'audio/wav' });
+}
+
+$('beepFile').onclick = async () => {
+  try {
+    const player = new Audio(URL.createObjectURL(toneFile()));
+    player.onended = () => URL.revokeObjectURL(player.src);
+    await player.play();
+    status('testlyd A: spilles');
+  } catch (error) {
+    status(`testlyd A feilet: ${error.message}`);
+  }
+};
 
 $('beep').onclick = async () => {
   try {
+    // Som medieavspilling, så lydløs-bryteren ikke demper tonen.
+    if (!run && navigator.audioSession) navigator.audioSession.type = 'playback';
     const ctx = run?.ctx ?? new AudioContext();
-    status('testlyd: starter');
+    status('testlyd B: starter');
     await ctx.resume();
     const osc = ctx.createOscillator();
     const volume = ctx.createGain();
@@ -67,9 +97,9 @@ $('beep').onclick = async () => {
     osc.onended = () => { if (ctx !== run?.ctx) ctx.close(); };
     osc.start();
     osc.stop(ctx.currentTime + 1.5);
-    status('testlyd: spilles', `lydmotor: ${ctx.state}`);
+    status('testlyd B: spilles', `lydmotor: ${ctx.state}`);
   } catch (error) {
-    status(`testlyd feilet: ${error.message}`);
+    status(`testlyd B feilet: ${error.message}`);
   }
 };
 
