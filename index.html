@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="nb">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Snakketest</title>
+<style>
+  :root { color-scheme: light dark; --accent: #0a6cff; --stop: #d32f2f; }
+  body { font: 17px/1.45 -apple-system, system-ui, sans-serif; margin: 0 auto; max-width: 26rem;
+         padding: calc(1rem + env(safe-area-inset-top)) 1rem calc(2rem + env(safe-area-inset-bottom)); }
+  h1 { margin: 0 0 .5rem; font-size: 1.6rem; }
+  button { width: 100%; font: inherit; font-weight: 600; border: 0; border-radius: .8rem;
+           padding: 1rem; margin: .5rem 0; background: var(--accent); color: #fff; }
+  button.stop { background: var(--stop); }
+  button:disabled { opacity: .4; }
+  meter, input[type=range] { width: 100%; }
+  label { display: block; margin: .75rem 0; }
+  #result { font-size: 1.15rem; font-weight: 600; min-height: 3rem; }
+  #info, ol { font-size: .9rem; opacity: .8; }
+</style>
+</head>
+<body>
+<h1>Snakketest</h1>
+<ol>
+  <li>Koble iPhone til soundbaren (Kontrollsenter).</li>
+  <li>Sett volumet lavt først.</li>
+  <li>Trykk Start og snakk.</li>
+</ol>
+
+<button id="toggle">🎤 Start</button>
+<label>Nivå fra mikrofonen <meter id="level" min="0" max="1" value="0"></meter></label>
+<label>Forsterkning <input id="gain" type="range" min="0" max="2" step="0.05" value="0.6"></label>
+<button id="measure" disabled>⏱ Mål forsinkelse</button>
+<p id="result" role="status"></p>
+
+<details>
+  <summary>Hvis lyden ikke går til soundbaren</summary>
+  <p>Trykk Stopp, endre én ting, og trykk Start igjen.</p>
+  <label><input type="checkbox" id="session" checked> Be iOS om opptak og avspilling samtidig</label>
+  <label><input type="checkbox" id="element"> Alternativ lydvei</label>
+</details>
+<p id="info"></p>
+
+<script type="module">
+import { makeChirp, findDelay } from './delay.js';
+
+const $ = (id) => document.getElementById(id);
+let run = null; // { stream, ctx, source, gain, probe, player, frame }
+
+async function start() {
+  if (navigator.audioSession) {
+    navigator.audioSession.type = $('session').checked ? 'play-and-record' : 'auto';
+  }
+  // Uten ekkofjerning og støydemping: de gir mer forsinkelse og klipper talen.
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  });
+  const ctx = new AudioContext({ latencyHint: 'interactive' });
+  run = { stream, ctx };
+  await ctx.resume();
+  await ctx.audioWorklet.addModule('probe-worklet.js');
+
+  const source = ctx.createMediaStreamSource(stream);
+  const gain = ctx.createGain();
+  gain.gain.value = Number($('gain').value);
+  const analyser = ctx.createAnalyser();
+  const probe = new AudioWorkletNode(ctx, 'probe', {
+    numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
+  });
+  source.connect(analyser);
+  source.connect(gain);
+  source.connect(probe);
+
+  let output = ctx.destination;
+  let player = null;
+  if ($('element').checked) {
+    output = ctx.createMediaStreamDestination();
+    player = new Audio();
+    player.srcObject = output.stream;
+    await player.play();
+  }
+  gain.connect(output);
+  probe.connect(output);
+  Object.assign(run, { gain, probe, player });
+
+  const samples = new Float32Array(analyser.fftSize);
+  const tick = () => {
+    analyser.getFloatTimeDomainData(samples);
+    let peak = 0;
+    for (const s of samples) peak = Math.max(peak, Math.abs(s));
+    $('level').value = peak;
+    run.frame = requestAnimationFrame(tick);
+  };
+  tick();
+
+  const mic = stream.getAudioTracks()[0].label || 'ukjent';
+  $('info').textContent = `Mikrofon: ${mic}. Samplingsfrekvens: ${ctx.sampleRate} Hz.`;
+}
+
+function stop() {
+  if (!run) return;
+  cancelAnimationFrame(run.frame);
+  run.stream.getTracks().forEach((t) => t.stop());
+  run.player?.pause();
+  run.ctx.close();
+  run = null;
+  $('level').value = 0;
+}
+
+function render() {
+  const on = run !== null;
+  $('toggle').textContent = on ? '■ Stopp' : '🎤 Start';
+  $('toggle').classList.toggle('stop', on);
+  $('measure').disabled = !on;
+}
+
+$('toggle').onclick = async () => {
+  $('toggle').disabled = true;
+  try {
+    if (run) stop();
+    else {
+      $('result').textContent = '';
+      await start();
+    }
+  } catch (error) {
+    stop();
+    $('result').textContent = error.name === 'NotAllowedError'
+      ? 'Mikrofonen er blokkert. Tillat mikrofon for siden i Safari-innstillingene.'
+      : `Kunne ikke starte: ${error.message}`;
+  }
+  $('toggle').disabled = false;
+  render();
+};
+
+$('gain').oninput = () => { if (run?.gain) run.gain.gain.value = Number($('gain').value); };
+
+function record(chirp, length) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Ingen svar fra lydmotoren')), 8000);
+    run.probe.port.onmessage = ({ data }) => { clearTimeout(timer); resolve(data); };
+    run.probe.port.postMessage({ chirp, length });
+  });
+}
+
+$('measure').onclick = async () => {
+  const current = run;
+  $('measure').disabled = true;
+  $('toggle').disabled = true;
+  current.gain.gain.value = 0; // ikke send tale mens vi måler
+  const found = [];
+  try {
+    const rate = current.ctx.sampleRate;
+    const chirp = makeChirp(rate);
+    for (let i = 1; i <= 3; i++) {
+      $('result').textContent = `Måler ${i} av 3 – vær stille …`;
+      const result = findDelay(await record(chirp, rate * 2), chirp, rate);
+      if (result.quality > 8) found.push(result.ms);
+    }
+    if (found.length < 2) {
+      $('result').textContent = 'Hørte ikke testlyden tydelig. Skru opp soundbaren litt og prøv igjen.';
+    } else {
+      found.sort((a, b) => a - b);
+      const ms = Math.round(found[Math.floor(found.length / 2)]);
+      const verdict = ms < 60 ? 'Knapt merkbart. Sjekk at klikket kom fra soundbaren.'
+        : ms < 150 ? 'Kort forsinkelse.'
+        : ms < 300 ? 'Merkbart ekko.'
+        : 'Stor forsinkelse.';
+      $('result').textContent = `Forsinkelse: ca. ${ms} ms. ${verdict}`;
+    }
+  } catch (error) {
+    $('result').textContent = `Målingen feilet: ${error.message}`;
+  }
+  current.gain.gain.value = Number($('gain').value);
+  $('toggle').disabled = false;
+  render();
+};
+</script>
+</body>
+</html>
