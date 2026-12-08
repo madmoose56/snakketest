@@ -16,6 +16,7 @@
   meter, input[type=range] { width: 100%; }
   label { display: block; margin: .75rem 0; }
   #result { font-size: 1.15rem; font-weight: 600; min-height: 3rem; }
+  #status { font: 600 .95rem/1.5 ui-monospace, monospace; border: 2px solid var(--accent); border-radius: .5rem; padding: .5rem; }
   #info, ol { font-size: .9rem; opacity: .8; }
 </style>
 </head>
@@ -31,6 +32,7 @@
 <button id="beep">🔊 Testlyd B (lydmotor)</button>
 <button id="toggle">🎤 Start</button>
 <label>Nivå fra mikrofonen <meter id="level" min="0" max="1" value="0"></meter></label>
+<p id="status">Versjon 5</p>
 <label>Forsterkning <input id="gain" type="range" min="0" max="2" step="0.05" value="0.6"></label>
 <button id="measure" disabled>⏱ Mål forsinkelse</button>
 <p id="result" role="status"></p>
@@ -42,7 +44,6 @@
   <label><input type="checkbox" id="element"> Alternativ lydvei</label>
 </details>
 <p id="info"></p>
-<p id="status">Versjon 4</p>
 
 <script type="module">
 import { makeChirp, findDelay } from './delay.js';
@@ -52,7 +53,7 @@ let run = null; // { stream, ctx, source, gain, probe, player, frame }
 
 // Feilsøking: viser hvor langt vi kom og hva lydmotoren gjør.
 function status(...parts) {
-  $('status').textContent = ['Versjon 4', ...parts, `lydøkt: ${navigator.audioSession?.type ?? 'finnes ikke'}`].join(' · ');
+  $('status').textContent = ['Versjon 5', ...parts, `lydøkt: ${navigator.audioSession?.type ?? 'finnes ikke'}`].join(' · ');
 }
 
 // 15 sekunder tone som WAV-fil (lang nok til at en soundbar rekker å våkne), spilt av en vanlig lydavspiller.
@@ -151,7 +152,7 @@ async function start() {
     for (const s of samples) peak = Math.max(peak, Math.abs(s));
     $('level').value = peak;
     highest = Math.max(highest, peak);
-    status(`lydmotor: ${ctx.state}`, `mikrofon: ${track.muted ? 'dempet' : track.readyState}`,
+    status(`lydmotor: ${ctx.state} ${ctx.currentTime.toFixed(0)} s, ${ctx.sampleRate}/${track.getSettings().sampleRate ?? '?'} Hz`, `mikrofon: ${track.muted ? 'dempet' : track.readyState}`,
       `høyeste nivå: ${highest.toFixed(3)}`, `vei: ${player ? 'alternativ' : 'vanlig'}`);
     run.frame = requestAnimationFrame(tick);
   };
