@@ -27,7 +27,7 @@
   <li>Trykk Start og snakk.</li>
 </ol>
 
-<button id="beepFile">🔊 Testlyd A (avspiller)</button>
+<button id="beepFile">🔊 Testlyd A (avspiller, 15 sek)</button>
 <button id="beep">🔊 Testlyd B (lydmotor)</button>
 <button id="toggle">🎤 Start</button>
 <label>Nivå fra mikrofonen <meter id="level" min="0" max="1" value="0"></meter></label>
@@ -42,7 +42,7 @@
   <label><input type="checkbox" id="element"> Alternativ lydvei</label>
 </details>
 <p id="info"></p>
-<p id="status">Versjon 3</p>
+<p id="status">Versjon 4</p>
 
 <script type="module">
 import { makeChirp, findDelay } from './delay.js';
@@ -52,11 +52,11 @@ let run = null; // { stream, ctx, source, gain, probe, player, frame }
 
 // Feilsøking: viser hvor langt vi kom og hva lydmotoren gjør.
 function status(...parts) {
-  $('status').textContent = ['Versjon 3', ...parts, `lydøkt: ${navigator.audioSession?.type ?? 'finnes ikke'}`].join(' · ');
+  $('status').textContent = ['Versjon 4', ...parts, `lydøkt: ${navigator.audioSession?.type ?? 'finnes ikke'}`].join(' · ');
 }
 
-// 1,5 sekunder tone som WAV-fil, spilt av en vanlig lydavspiller.
-function toneFile(rate = 44100, seconds = 1.5) {
+// 15 sekunder tone som WAV-fil (lang nok til at en soundbar rekker å våkne), spilt av en vanlig lydavspiller.
+function toneFile(rate = 44100, seconds = 15) {
   const n = Math.round(rate * seconds);
   const view = new DataView(new ArrayBuffer(44 + n * 2));
   const text = (at, value) => [...value].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
